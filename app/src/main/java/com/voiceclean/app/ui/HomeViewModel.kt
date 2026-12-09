@@ -137,7 +137,7 @@ class HomeViewModel(
         lastDictation = ""
         startedAt = System.currentTimeMillis()
         _state.update {
-            it.copy(recording = true, loadingModel = true, provisional = null, undo = null, style = Style.Original,
+            it.copy(recording = true, loadingModel = true, finishing = false, provisional = null, undo = null, style = Style.Original,
                 error = null, notice = null, clearUndoable = false)
         }
         // Capture immediately; audio is buffered until the speech model is loaded and the transcriber started.
@@ -159,7 +159,8 @@ class HomeViewModel(
             transcriber = t
             t.start(viewModelScope, p.audio)
             _state.update { it.copy(loadingModel = false) }
-            observeJob = launch {
+            // NOT a child of startJob: its collectors never complete, and stopRecording() joins startJob.
+            observeJob = viewModelScope.launch {
                 launch { t.transcript.collect { tr -> onTranscript(tr.full, tr.partial, tr.committed) } }
                 launch { t.level.collect { l -> _state.update { it.copy(level = l) } } }
                 launch {

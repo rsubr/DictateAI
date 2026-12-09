@@ -1,6 +1,6 @@
 # STATE (update every session)
 
-**Last updated:** 2026-12-10 (v0.4.0 release prep)
+**Last updated:** 2026-12-10 (v0.4.1 release: stuck-spinner fix)
 
 ## Environment facts
 - Working dir: /home/agent/tmp/zz-null (project root = this dir; not a git repo yet)
@@ -28,6 +28,7 @@
 - Qwen3 note for M5: disable thinking in prompt. Gemma 3 / Qwen3 GGUFs are text-only (no mmproj needed).
 
 ## Known issues
+- FIXED (v0.4.1, versionCode 5): mic button spinner stuck after stop (and still shown after resume). Cause: `HomeViewModel.startRecording` launched `observeJob` as a child of `startJob`; its StateFlow collectors never complete, so `stopRecording`'s `startJob.join()` hung forever and `finishing` was never cleared. Fix: `observeJob` now launches in `viewModelScope`; `startRecording` also resets `finishing=false`. Not verified on a device; no unit test (HomeViewModel needs AppContainer).
 - M2 code has never executed (no device, no host compiler). First on-device run may reveal runtime issues (backend variant loading, model load, chat template for a given model). Check logcat tags `ggml`, `VoiceCleanJNI`.
 - Unsupported embedded chat templates silently fall back to ChatML.
 - Not tested on a device/emulator; only `assembleDebug` verified.

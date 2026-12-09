@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+- Mic button spinner no longer stays stuck after stopping dictation (stop joined a job that never completed; the observer now runs in viewModelScope and `finishing` is reset on start).
+
 ## 0.4.0
 
 ### Added
