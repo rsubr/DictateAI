@@ -1,6 +1,6 @@
 # STATE (update every session)
 
-**Last updated:** 2026-12-10 (v0.4.1 release: stuck-spinner fix)
+**Last updated:** 2026-12-10 (release script + docs/RELEASE.md, D45)
 
 ## Environment facts
 - Working dir: /home/agent/tmp/zz-null (project root = this dir; not a git repo yet)
@@ -199,3 +199,6 @@ Implemented end to end per docs/research/parakeet-contract.md; JVM tests (91) + 
 - Stages 1-3 are committed. The working tree holds, uncommitted and intermixed in the same files (app/build.gradle.kts, libs.versions.toml): (a) v0.4.0 feature work (Parakeet, D42-D44), (b) the toolchain jump the killed agent had reached: AGP 9.5.3, Gradle 9.9.3, Kotlin 2.5.0, KSP 2.3.15, Compose BOM 2026.03.01, compileSdk 36, kotlin-android plugin removed, (c) whisper.cpp vendored src bumped to 1.9.6 (26 files under third_party/whisper.cpp incl. .github/.devops; CMake WHISPER_VERSION 1.9.6; new src/whisper-logging.h).
 - Verified: `./gradlew testDebugUnitTest assembleDebug` green on this tree (97 tests, 0 failures). Not device-tested.
 - Not committed: the stage split (AGP 8 + BOM vs AGP 9) is unclear and feature work is entangled with it. Decide commit grouping (suggest: Stage 4/5 toolchain, whisper 1.9.6 vendor bump, Parakeet/D44/v0.4.0).
+
+## Session 2026-12-10: release automation (D45)
+- Added `scripts/release.sh` (dry-run tested, `bash -n` ok; shellcheck not installed; real run untested until next release) and `docs/RELEASE.md`; CLAUDE.md rule + BUILD.md pointer. No version bump.

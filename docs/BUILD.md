@@ -45,3 +45,6 @@ Notes:
 - Regenerate Parakeet test fixtures (needs onnxruntime/soundfile/numpy/jiwer venv and the model files + a 16 kHz wav): `python -I tools/parakeet_spike/gen_fixtures.py app/src/test/resources MODEL_DIR WAV`. Fixtures only change if the mel/decoding contract changes.
 - Sideload the model for a device test without the downloader: push the 4 files to `<externalFilesDir>/models/stt/parakeet_realtime_eou_120m/`.
 
+
+## Releasing
+See `docs/RELEASE.md`; run `scripts/release.sh X.Y.Z [--dry-run]`.

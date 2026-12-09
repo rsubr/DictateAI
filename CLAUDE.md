@@ -12,3 +12,4 @@ Rules for every agent/session:
 - Log any new architectural decision in `docs/DECISIONS.md`.
 - Build commands live in `docs/BUILD.md`; keep them accurate.
 - Stay within your assigned module/files to avoid merge conflicts with parallel agents.
+- Releases: when the user asks for a release (vX.Y.Z), follow `docs/RELEASE.md` and run `scripts/release.sh X.Y.Z` automatically without further confirmation (the request authorizes the PR merge and the tag). Do not improvise the procedure; never bypass branch protection, and stop and report if blocked.
