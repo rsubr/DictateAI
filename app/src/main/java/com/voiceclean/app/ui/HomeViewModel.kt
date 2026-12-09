@@ -6,20 +6,19 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.voiceclean.app.audio.AudioPump
 import com.voiceclean.app.audio.AudioRecorder
 import com.voiceclean.app.audio.AudioSource
-import com.voiceclean.app.audio.EnergyVad
 import com.voiceclean.app.audio.MicPermissionException
 import com.voiceclean.app.data.Settings
 import com.voiceclean.app.di.AppContainer
 import com.voiceclean.app.di.EngineStatus
 import com.voiceclean.app.llm.CleanupService
 import com.voiceclean.app.llm.Style
-import com.voiceclean.app.stt.StreamingTranscriber
+import com.voiceclean.app.stt.Transcriber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,10 +72,9 @@ class HomeViewModel(
         modelName = { container.engineProvider.llmModelName() },
     )
 
-    private var transcriber: StreamingTranscriber? = null
+    private var transcriber: Transcriber? = null
     private var startJob: Job? = null
-    private var captureJob: Job? = null
-    private var audioChannel: Channel<FloatArray>? = null
+    private var pump: AudioPump? = null
     private var observeJob: Job? = null
     private var cleanupJob: Job? = null
     private var persistJob: Job? = null
@@ -95,6 +93,7 @@ class HomeViewModel(
 
     init {
         container.engineProvider.warmUpStt()
+        prepareMic()
         viewModelScope.launch {
             combine(container.engineProvider.sttState, container.engineProvider.llmState) { a, b -> a to b }
                 .collect { (a, b) ->
@@ -142,32 +141,23 @@ class HomeViewModel(
                 error = null, notice = null, clearUndoable = false)
         }
         // Capture immediately; audio is buffered until the speech model is loaded and the transcriber started.
-        val ch = Channel<FloatArray>(Channel.UNLIMITED)
-        audioChannel = ch
-        captureJob = viewModelScope.launch {
-            try {
-                audioSource.chunks().collect { ch.trySend(it) }
-                ch.close()
-            } catch (e: CancellationException) {
-                ch.close(); throw e
-            } catch (e: Throwable) {
-                ch.close(e)
-            }
-        }
+        val p = AudioPump(audioSource)
+        pump = p
+        p.start(viewModelScope)
         startJob = viewModelScope.launch {
             try {
                 container.engineProvider.ensureSttLoaded()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                captureJob?.cancel()
+                p.cancel()
                 finishSession(null)
                 _state.update { it.copy(error = e.message ?: "Could not load the speech model") }
                 return@launch
             }
-            val t = StreamingTranscriber(container.sttEngine, EnergyVad())
+            val t = container.createTranscriber()
             transcriber = t
-            t.start(viewModelScope, ch.receiveAsFlow())
+            t.start(viewModelScope, p.audio)
             _state.update { it.copy(loadingModel = false) }
             observeJob = launch {
                 launch { t.transcript.collect { tr -> onTranscript(tr.full, tr.partial, tr.committed) } }
@@ -213,19 +203,29 @@ class HomeViewModel(
 
     fun stopRecording(auto: Boolean = false) {
         if (!_state.value.recording) return
-        val t = transcriber
-        transcriber = null
-        captureJob?.cancel()
-        startJob?.cancel()
+        val p = pump
+        val sj = startJob
+        pump = null
         _state.update { it.copy(recording = false, loadingModel = false, finishing = true, level = 0f, notice = if (auto) "Stopped after a long silence." else it.notice) }
         durationMs = System.currentTimeMillis() - startedAt
+        // Stop = stop the mic gracefully, wait for the speech model if it is still loading, let the transcriber
+        // consume ALL captured audio and flush a final decode. Nothing here cancels the transcription.
         viewModelScope.launch {
-            val text = t?.stop()?.trim { it == ' ' || it == '\t' }.orEmpty()
+            p?.stop()
+            sj?.join()
+            val t = transcriber
+            transcriber = null
+            if (t == null) { observeJob?.cancel(); return@launch }   // start failed: startJob already reported it
+            val text = t.stop().trim { it == ' ' || it == '\t' }
             container.engineProvider.releaseSttWhenIdle()
             observeJob?.cancel()
             finishSession(text)
+            prepareMic()
         }
     }
+
+    /** Builds the AudioRecord ahead of the next press (no mic use yet) so capture starts without setup delay. */
+    private fun prepareMic() { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { audioSource.prepare() } } }
 
     /** Finalizes the dictation: [text] is the full dictated text of this session (null = aborted). */
     private suspend fun finishSession(text: String?) {
@@ -364,7 +364,7 @@ class HomeViewModel(
         val snap = if (st.box.text.isNotEmpty()) Triple(st.box, historyId, st.style) else null
         if (st.recording) {
             val t = transcriber; transcriber = null
-            captureJob?.cancel(); startJob?.cancel()
+            pump?.cancel(); pump = null; startJob?.cancel()
             viewModelScope.launch { t?.stop(); container.engineProvider.releaseSttWhenIdle() }
         }
         observeJob?.cancel(); cleanupJob?.cancel(); persistJob?.cancel()
@@ -405,6 +405,7 @@ class HomeViewModel(
 
     override fun onCleared() {
         // engines/transcriber stop with viewModelScope cancellation
+        audioSource.release()
         super.onCleared()
     }
 

@@ -88,6 +88,10 @@ class Diagnostics(
                     val we = fb?.whisper
                     line("STT load (incl. warm-up): ${System.currentTimeMillis() - t0} ms (${p.sttState.value.modelFile})" +
                         (we?.let { "; native load ${it.lastLoadMs} ms, warm-up ${it.lastWarmupMs} ms, flash_attn=${it.activeFlash}, threads=${it.threads}" } ?: ""))
+                    if (container.modelRepository.activeSttModel().first()?.backend?.let { it != com.voiceclean.app.stt.SttBackend.WHISPER } == true) {
+                        line("STT self-test: batch decode/benchmark skipped (active speech model is a streaming model)")
+                        throw StreamingSkip()
+                    }
                     val pcm = WhisperEngine.syntheticSpeech(5f)
                     val eng = container.sttEngine
                     fun rtf(ms: Long, sec: Float) = "RTF ${"%.2f".format(ms / (sec * 1000.0))}"
@@ -118,6 +122,8 @@ class Diagnostics(
                         }
                     }
                     line("STT: OK")
+                } catch (e: StreamingSkip) {
+                    // streaming model: no batch self-test
                 } catch (e: Throwable) {
                     line("STT FAILED: ${e.message ?: e.javaClass.simpleName}")
                     DebugLog.e("SelfTest", "stt", e)
@@ -157,3 +163,6 @@ class Diagnostics(
         }
     }
 }
+
+/** Control flow: the STT batch self-test does not apply to streaming models. */
+private class StreamingSkip : RuntimeException()

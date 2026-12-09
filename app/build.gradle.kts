@@ -1,23 +1,23 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
 
 android {
     namespace = "com.voiceclean.app"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.voiceclean.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -67,7 +67,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    // jvmTarget is set via the Kotlin compilerOptions DSL below
     buildFeatures { compose = true }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -75,6 +75,8 @@ android {
         jniLibs.useLegacyPackaging = true
     }
 }
+
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
@@ -96,6 +98,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
+    // Plain CPU ONNX Runtime (Parakeet EOU STT, D43). NOT the -qnn variant: its qnn-runtime 2.42 would clash with the pinned 2.39.3.
+    implementation(libs.onnxruntime.android)
     implementation(libs.kotlinx.coroutines.android)
     // ExecuTorch LLM runtime with the Qualcomm QNN delegate (BSD) + Qualcomm QNN runtime libs (Qualcomm AI Hub Model License,
     // redistributable from Maven Central; see docs/QNN.md). Version override: -PqnnRuntimeVersion=2.37.0 to pin the version ExecuTorch was built with
@@ -103,5 +107,5 @@ dependencies {
     implementation("com.qualcomm.qti:qnn-runtime:${providers.gradleProperty("qnnRuntimeVersion").getOrElse("2.39.3")}")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
 }

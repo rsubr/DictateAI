@@ -68,7 +68,7 @@ fun ModelsScreen(container: AppContainer) {
                 item {
                     Text(kind.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
                 }
-                items(entries.filter { it.model.kind == kind && (!it.model.fileName.endsWith(".pte") || it.installed || socMatches(it.model.fileName)) }, key = { it.model.id }) { e ->
+                items(entries.filter { it.model.kind == kind && (it.model.available || it.installed) && (!it.model.fileName.endsWith(".pte") || it.installed || socMatches(it.model.fileName)) }, key = { it.model.id }) { e ->
                     ModelCard(
                         e,
                         onDownload = { startDownload(e.model) },
@@ -92,7 +92,7 @@ fun ModelsScreen(container: AppContainer) {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete model?") },
-            text = { Text("${m.displayName} (${Formatter.formatFileSize(ctx, m.sizeBytes)}) will be removed from this device. You can download it again later.") },
+            text = { Text("${m.displayName} (${Formatter.formatFileSize(ctx, m.totalBytes)}) will be removed from this device. You can download it again later.") },
             confirmButton = { TextButton(onClick = { vm.delete(m); confirmDelete = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
@@ -153,7 +153,8 @@ private fun ModelCard(
                 Column(Modifier.weight(1f)) {
                     Text(m.displayName, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${Formatter.formatFileSize(ctx, m.sizeBytes)}  -  ${m.quant}  -  ~${m.ramHintMb} MB RAM",
+                        "${Formatter.formatFileSize(ctx, m.totalBytes)}  -  ${m.quant}  -  ~${m.ramHintMb} MB RAM" +
+                            if (m.kind == ModelKind.STT && m.backend != com.voiceclean.app.stt.SttBackend.WHISPER) "  -  ${m.backend.label}" else "",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -170,6 +171,7 @@ private fun ModelCard(
                 }
             }
             Text(m.description, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+            m.license?.let { Text("Licence: $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp)) }
 
             if (dl != null) {
                 Spacer(Modifier.height(8.dp))
@@ -184,7 +186,7 @@ private fun ModelCard(
                     modifier = Modifier.padding(top = 4.dp))
             } else if (e.partialBytes > 0) {
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { (e.partialBytes.toFloat() / m.sizeBytes).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { (e.partialBytes.toFloat() / m.totalBytes).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
                 Text("Partially downloaded: ${Formatter.formatFileSize(ctx, e.partialBytes)}",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             }

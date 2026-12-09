@@ -1,5 +1,7 @@
 package com.voiceclean.app.models
 
+import com.voiceclean.app.stt.SttBackend
+
 enum class ModelKind(val dir: String, val label: String) {
     STT("stt", "Speech-to-text"),
     LLM("llm", "Cleanup LLM"),
@@ -10,6 +12,12 @@ enum class ModelTag(val label: String) {
     FASTER("Faster"),
     BALANCED("Balanced"),
 }
+
+/** One file of a (possibly multi-file) model. [name] is the path relative to the repo root and the model directory. */
+data class ModelFile(val name: String, val sizeBytes: Long, val sha256: String? = null)
+
+/** Placeholder checksum of catalog entries that are not downloadable yet (must be replaced before [CatalogModel.available] = true). */
+const val PLACEHOLDER_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 /** A downloadable model. [sizeBytes] and [sha256] were verified against the HF tree API (see DECISIONS D12). */
 data class CatalogModel(
@@ -30,8 +38,22 @@ data class CatalogModel(
     val custom: Boolean = false,
     /** Full URL override for custom models not on huggingface.co. */
     val urlOverride: String? = null,
+    /** Runtime for STT models (Whisper for every LLM entry; unused there). */
+    val backend: SttBackend = SttBackend.WHISPER,
+    /** Further files of a multi-file model. [fileName]/[sizeBytes]/[sha256] describe the first (primary) file. */
+    val extraFiles: List<ModelFile> = emptyList(),
+    /** False = listed in the catalog but not downloadable/selectable yet (hidden in the UI unless installed). */
+    val available: Boolean = true,
+    /** Licence notice shown in the model card (null = none beyond the model's own page). */
+    val license: String? = null,
 ) {
-    val url: String get() = urlOverride ?: "https://huggingface.co/$repo/resolve/$revision/$fileName"
+    /** All files of the model, primary first. Single-file models have exactly one. */
+    val files: List<ModelFile> get() = listOf(ModelFile(fileName, sizeBytes, sha256)) + extraFiles
+    val isMultiFile: Boolean get() = extraFiles.isNotEmpty()
+    /** Sum of all file sizes. */
+    val totalBytes: Long get() = sizeBytes + extraFiles.sumOf { it.sizeBytes }
+    val url: String get() = urlOverride ?: urlFor(fileName)
+    fun urlFor(file: String): String = if (urlOverride != null && file == fileName) urlOverride else "https://huggingface.co/$repo/resolve/$revision/$file"
 }
 
 object ModelCatalog {
@@ -73,6 +95,23 @@ object ModelCatalog {
             "ggml-large-v3-turbo.bin", 1_624_555_275, "F16", 2600,
             "Unquantized large-v3-turbo. Highest accuracy; multilingual model used for English.",
             setOf(ModelTag.ACCURACY), "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        ),
+        // ---- Parakeet EOU (ONNX, native streaming). Real names/sizes/sha256 verified by the spike (docs/research/parakeet-contract.md);
+        // URLs are pinned to an immutable HF commit (config.json is not needed by the engine and is not downloaded). ----
+        CatalogModel(
+            "parakeet_realtime_eou_120m", ModelKind.STT, "Parakeet realtime EOU 120M (INT8)", "soniqo/Parakeet-EOU-120M-ONNX-INT8",
+            "parakeet-eou-encoder.onnx", 131_741_896, "INT8", 500,
+            "Experimental English streaming model (NVIDIA Parakeet, ONNX) with live text and end-of-utterance detection. " +
+                "Lowercase, no punctuation. About 0.6 s delay before text appears.",
+            setOf(ModelTag.FASTER), "fcd0452f27a49d266a7b13a048f603798c66afe453838cd1ac685b30c1bae55c",
+            revision = "d09ec62858af0f33506de73b1821599c6da3e0f3",
+            backend = SttBackend.PARAKEET_ONNX, available = true,
+            license = "NVIDIA Open Model License (derived from nvidia/parakeet_realtime_eou_120m-v1)",
+            extraFiles = listOf(
+                ModelFile("parakeet-eou-decoder.onnx", 15_757_826, "205cd7d44b5320f81d82dd6683e49e05ba4d72e0564151eb21a86e172f69f488"),
+                ModelFile("parakeet-eou-joint.onnx", 5_589_132, "6fb4b7674c2988ff8a4aa9c9181c6f06990d318a828e9696c4619505d2c08457"),
+                ModelFile("vocab.json", 17_437, "83fd42ad33dae1bd3ceee6c0bb6c625f314cf0b2dc8430be441ac1e2643d5c36"),
+            ),
         ),
         // ---- Cleanup LLMs (ungated GGUF mirrors) ----
         CatalogModel(

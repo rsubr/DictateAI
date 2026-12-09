@@ -1,6 +1,6 @@
 # STATE (update every session)
 
-**Last updated:** 2026-10-26 (M6 integration)
+**Last updated:** 2026-12-10 (v0.4.0 release prep)
 
 ## Environment facts
 - Working dir: /home/agent/tmp/zz-null (project root = this dir; not a git repo yet)
@@ -169,3 +169,32 @@ Look for in next report (Copy debug log): `STT: whisper ready ... warmup=..ms`, 
 - Merged Dependabot PR #1 (GitHub Actions: checkout v7, setup-java v6, setup-gradle v6, upload-artifact v7; CI green). Local `testDebugUnitTest assembleDebug` green. Not device-tested.
 - Skipped PR #2 (gradle group, 16 updates): CI fails (AGP 9 rejects the `org.jetbrains.kotlin.android` plugin) and it mixes major jumps (AGP 9, Gradle 9, Kotlin 2.4, OkHttp 5, Compose BOM 2026, Room 2.8). Needs a staged migration; left open.
 - First v0.3.0 release run failed at "Publish release" with a transient GitHub HTTP 500; v0.3.0 re-tagged.
+
+## Engine-agnostic STT refactor (2026-12-10, branch stage/4-agp8-compose-bom, uncommitted)
+Steps 1, 3 (catalog/download/repo part), 5 (routing, settings gating) of docs/research/stt-wiring.md section 7.6 done; see D42. Whisper path unchanged (JVM tests green; nothing run on a device).
+- New `stt/StreamingStt.kt`: `SttBackend`, `ActiveSttModel`, `SttEvent`, `SttSession`, `StreamingSttEngine`, `Transcriber`, `RoutingSttEngine`, (the stub `ParakeetEngine` was replaced, see below).
+- Models API: `activeSttModel(): Flow<ActiveSttModel?>`, `dirFor/localFile/isInstalled/specsFor`; `activeSttPath()` still works.
+- Parakeet hand-off: DONE in code, see section below.
+
+## Parakeet EOU engine (2026-12-10, same branch, uncommitted) - D43
+Implemented end to end per docs/research/parakeet-contract.md; JVM tests (91) + assembleDebug green; **never run on a device or emulator (no adb here)**.
+- `stt/ParakeetMel.kt` (streaming log-mel, radix-2 FFT, Slaney FB), `stt/ParakeetDecode.kt` (`Parakeet` consts, `ParakeetVocab`, `RnntNetwork`/`RnntGreedy`, `ParakeetEncoder`, `ParakeetStreamSession`), `stt/ParakeetEngine.kt` (ORT sessions, `OrtParakeetEncoder` cache threading incl. int32->int64 len, `OrtRnnt`), `stt/NativeStreamingTranscriber.kt`. `AppContainer.createTranscriber()` Parakeet branch wired.
+- Catalog `parakeet_realtime_eou_120m`: real files/sizes/sha256, HF commit `d09ec628...` pinned, `available = true`, `CatalogModel.license` shown in the Models card (NVIDIA Open Model License; soniqo card's cc-by-4.0 is not authoritative). config.json is not downloaded (engine does not read it).
+- Fixtures: `tools/parakeet_spike/gen_fixtures.py` -> `app/src/test/resources/parakeet_*` (run with the spike venv, see file header). ORT-free fakes test the RNNT loop, windowing/pre-cache and the transcriber.
+- Behaviour notes: text is lowercase/unpunctuated (D-cleanup stage can fix); first text ~0.64 s after speech + compute; on `<EOU>` decoder state resets, encoder caches kept (open policy); `insertBreak()` ends the paragraph after the current utterance; stop() flushes with 1 s digital silence. APK grew ~36 MB (libonnxruntime.so arm64) to ~152 MB debug.
+- Unverified: on-device latency/RTF/memory (x86 desktop RTF was ~0.16), ORT load time of 150 MB models, download of the pinned HF files through the in-app downloader (xet redirects), Kotlin-vs-Python end-to-end WER (only the mel is golden-tested), licence review before shipping, whether ORT 1.32.0 AAR is fine with 16 KB page size devices.
+
+
+## Session 2026-12-10: dropped head/tail words (D44)
+- Fixed: stop cancelled capture + transcriber collector (queued audio lost); Whisper fast-stop reused stale partials; AudioRecord created lazily (now `prepare()`d); Whisper pre-roll 0.5 -> 1.0 s. New `audio/AudioPump` (buffering capture, graceful stop), `AudioSource.prepare/stopCapture/release`, `Transcriber.stop()` now drains. Tests: `stt/StopAndStartFlushTest` (+ adjusted 3 StreamingTranscriberTest cases). `./gradlew testDebugUnitTest assembleDebug`: 97 tests, 0 failures.
+- Not verified on device: real AudioRecord first-buffer latency/zero-fill after startRecording (no pre-roll possible without keeping the mic hot), 250 ms stop grace feel, Android 14 background-mic behaviour with grace on ON_STOP.
+
+
+## Session 2026-12-10: v0.4.0 release prep (not tagged/pushed)
+- Version 0.4.0 (code 4); new CHANGELOG.md; docs/BUILD.md versions refreshed. `testDebugUnitTest assembleDebug assembleRelease` green (signed release APK built via keystore.properties). Nothing committed, tagged or pushed.
+- Next steps: on-device smoke test (Parakeet latency/memory/download via downloader, 16 KB page size, AudioRecord start/stop clipping, 250 ms stop grace); licence review for NVIDIA Open Model License; then commit (dependency bumps / Parakeet / D44), merge to master, tag v0.4.0 (release.yml uses --generate-notes; CHANGELOG is the source for manual notes).
+
+## Session 2026-12-10: resume after interrupted dependency stages (no commit made)
+- Stages 1-3 are committed. The working tree holds, uncommitted and intermixed in the same files (app/build.gradle.kts, libs.versions.toml): (a) v0.4.0 feature work (Parakeet, D42-D44), (b) the toolchain jump the killed agent had reached: AGP 9.5.3, Gradle 9.9.3, Kotlin 2.5.0, KSP 2.3.15, Compose BOM 2026.03.01, compileSdk 36, kotlin-android plugin removed, (c) whisper.cpp vendored src bumped to 1.9.6 (26 files under third_party/whisper.cpp incl. .github/.devops; CMake WHISPER_VERSION 1.9.6; new src/whisper-logging.h).
+- Verified: `./gradlew testDebugUnitTest assembleDebug` green on this tree (97 tests, 0 failures). Not device-tested.
+- Not committed: the stage split (AGP 8 + BOM vs AGP 9) is unclear and feature work is entangled with it. Decide commit grouping (suggest: Stage 4/5 toolchain, whisper 1.9.6 vendor bump, Parakeet/D44/v0.4.0).

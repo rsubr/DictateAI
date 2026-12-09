@@ -38,7 +38,7 @@ set(WHISPER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/whisper.cpp)
 add_library(whisper STATIC ${WHISPER_DIR}/src/whisper.cpp ${WHISPER_DIR}/src/aneforge/whisper-aneforge.cpp)
 target_include_directories(whisper PUBLIC ${WHISPER_DIR}/include PRIVATE ${WHISPER_DIR}/src)
 target_link_libraries(whisper PUBLIC ggml)
-target_compile_definitions(whisper PRIVATE WHISPER_VERSION="1.9.5")
+target_compile_definitions(whisper PRIVATE WHISPER_VERSION="1.9.6")
 target_compile_options(whisper PRIVATE -O3 -w)
 
 add_library(voiceclean_core STATIC core/whisper_core.cpp core/llama_core.cpp)

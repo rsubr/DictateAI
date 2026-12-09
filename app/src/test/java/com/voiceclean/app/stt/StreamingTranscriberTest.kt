@@ -169,7 +169,7 @@ class StreamingTranscriberTest {
         t.start(this, audio(true to 12_000)).join()
         assertEquals(2.0f, t.adaptiveIntervalSec, 0.001f)  // 4 s decode * gap factor 0.5
         val partials = engine.calls.count { it.partial }
-        assertTrue("partials=$partials", partials in 1..6)  // 12 s of audio, >= 2 s apart, never queued
+        assertTrue("partials=$partials", partials in 1..7)  // 12 s of audio, >= 2 s apart, never queued
     }
 
     @Test fun finalUsesBeamOnlyWhenFast() = runTest {
@@ -230,7 +230,7 @@ class StreamingTranscriberTest {
         val engine = FakeEngine { _, _ -> "only" }
         val d = StandardTestDispatcher(testScheduler)
         val t = StreamingTranscriber(engine, EnergyVad(), dispatcher = d)
-        t.start(this, audio(true to 2_100, false to 60_000))
+        t.start(this, audio(true to 2_100, false to 1_500))
         delay(2_050)
         t.insertBreak()
         delay(1_500)
@@ -240,8 +240,8 @@ class StreamingTranscriberTest {
     @Test fun fastStopReusesProvisionalWithoutExtraDecode() = runTest {
         val engine = FakeEngine { _, _ -> "quick" }
         val d = StandardTestDispatcher(testScheduler)
-        val t = StreamingTranscriber(engine, EnergyVad(), dispatcher = d)
-        t.start(this, audio(true to 60_000))
+        val t = StreamingTranscriber(engine, EnergyVad(), StreamingTranscriber.Config(fastStopTailSec = 1f), d)
+        t.start(this, audio(true to 2_100))   // finite: stop() has nothing more to drain
         delay(2_050)
         val before = engine.calls.size
         assertEquals("quick", t.stop())

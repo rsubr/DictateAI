@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.4.0
+
+### Added
+- Parakeet EOU 120M streaming speech-to-text engine (ONNX Runtime), selectable in Models next to Whisper. Licensed under the NVIDIA Open Model License; about 153 MB download. Output is lowercase and unpunctuated (cleanup can fix this).
+
+### Fixed
+- Words clipped at the start and end of dictation, for all engines: capture is now buffered and drained gracefully on stop, stale partials are no longer reused on fast stop, the microphone is prepared ahead of time, and Whisper pre-roll is 1.0 s.
+
+### Changed
+- Dependency bumps: Kotlin 2.4.21, KSP 2.3.7, Room 2.8.5, kotlinx-coroutines 1.11.0, DataStore 1.3.0, OkHttp and MockWebServer 5.3.2, AGP 8.13.2, Gradle 8.14.6, Compose BOM 2026.03.01, ONNX Runtime Android 1.32.0.
+- APK is about 36 MB larger because of ONNX Runtime.
+
+### Not verified on a device
+Parakeet latency, memory and download through the in-app downloader; real AudioRecord start/stop behaviour.

@@ -20,7 +20,9 @@ class ModelsTest {
     @Test fun catalogSanity() {
         val ids = ModelCatalog.models.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
-        ModelCatalog.models.forEach {
+        ModelCatalog.models.filter { it.backend == com.voiceclean.app.stt.SttBackend.WHISPER }.forEach {
+            assertFalse(it.isMultiFile); assertEquals(1, it.files.size); assertTrue(it.available)
+            assertEquals(it.sizeBytes, it.totalBytes)
             assertTrue(it.sizeBytes > 10_000_000)
             assertEquals(64, it.sha256?.length)
             assertTrue(it.fileName.endsWith(if (it.kind == ModelKind.LLM) ".gguf" else ".bin") || (it.kind == ModelKind.LLM && it.fileName.endsWith(".pte")))
@@ -140,5 +142,61 @@ class ModelsTest {
         dm.start(DownloadSpec("d", "http://localhost:1/f", dest, 10_000_000, null))
         val st = kotlinx.coroutines.withTimeout(10_000) { dm.states.first { it["d"]?.status == DownloadStatus.FAILED } }
         assertTrue(st["d"]!!.message!!.contains("free storage"))
+    }
+
+    @Test fun parakeetEntryIsPinnedVerifiedAndAvailable() {
+        val m = ModelCatalog.byId("parakeet_realtime_eou_120m")!!
+        assertEquals(com.voiceclean.app.stt.SttBackend.PARAKEET_ONNX, m.backend)
+        assertTrue(m.available)
+        assertEquals(
+            listOf("parakeet-eou-encoder.onnx", "parakeet-eou-decoder.onnx", "parakeet-eou-joint.onnx", "vocab.json"),
+            m.files.map { it.name },
+        )
+        assertEquals(listOf(131_741_896L, 15_757_826L, 5_589_132L, 17_437L), m.files.map { it.sizeBytes })
+        assertEquals(m.files.sumOf { it.sizeBytes }, m.totalBytes)
+        // revision is an immutable commit hash, not "main"
+        assertTrue(Regex("[0-9a-f]{40}").matches(m.revision))
+        assertEquals(
+            "https://huggingface.co/soniqo/Parakeet-EOU-120M-ONNX-INT8/resolve/${m.revision}/vocab.json", m.urlFor("vocab.json"),
+        )
+        assertEquals("fcd0452f27a49d266a7b13a048f603798c66afe453838cd1ac685b30c1bae55c", m.sha256)
+        m.files.forEach { assertTrue(Regex("[0-9a-f]{64}").matches(it.sha256!!)) }
+        assertTrue(m.license!!.contains("NVIDIA Open Model License"))
+        // an entry may only be made available once every checksum is real
+        ModelCatalog.models.filter { it.available }.forEach { e -> e.files.forEach { assertNotEquals(PLACEHOLDER_SHA256, it.sha256) } }
+    }
+
+    @Test fun backendAwareMagic() {
+        val p = com.voiceclean.app.stt.SttBackend.PARAKEET_ONNX
+        assertTrue(magicMatches(ModelKind.STT, p, "enc.onnx", byteArrayOf(0x08, 0x08, 0x12)))
+        assertFalse(magicMatches(ModelKind.STT, p, "enc.onnx", "lmgg".toByteArray()))
+        assertTrue(magicMatches(ModelKind.STT, p, "vocab.json", "  {\"a\"".toByteArray()))
+        assertFalse(magicMatches(ModelKind.STT, p, "vocab.json", "GGUF".toByteArray()))
+        assertTrue(magicMatches(ModelKind.STT, p, "enc.onnx.data", byteArrayOf(1, 2)))
+        val w = com.voiceclean.app.stt.SttBackend.WHISPER
+        assertTrue(magicMatches(ModelKind.STT, w, "x.bin", "lmgg".toByteArray()))
+        assertFalse(magicMatches(ModelKind.STT, w, "x.bin", byteArrayOf(0x08)))
+    }
+
+    @Test fun groupDownloadCommitsAllFilesAndValidatesHead() = runBlocking {
+        val s = server()
+        val dir = tmp.newFolder("grp")
+        val dm = DownloadManager(OkHttpClient(), { null }, freeSpace = { Long.MAX_VALUE }, downloader = dl())
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+        val n = data.size.toLong()
+        val specs = listOf("a.bin", "b.bin").map { DownloadSpec("g", s.url("/f").toString(), java.io.File(dir, it), n, sha) }
+        val done = kotlinx.coroutines.CompletableDeferred<String>()
+        val j = launch(kotlinx.coroutines.Dispatchers.Default) { done.complete(dm.completed.first()) }
+        kotlinx.coroutines.delay(100)
+        dm.startGroup("g", specs)
+        assertEquals("g", kotlinx.coroutines.withTimeout(10_000) { done.await() })
+        specs.forEach { assertTrue(it.dest.isFile) }
+        assertTrue(dm.states.value.isEmpty())
+        // head check rejects the file
+        val bad = java.io.File(dir, "bad.onnx")
+        dm.startGroup("h", listOf(DownloadSpec("h", s.url("/f").toString(), bad, n, sha, headCheck = { false })))
+        kotlinx.coroutines.withTimeout(10_000) { dm.states.first { it["h"]?.status == DownloadStatus.FAILED } }
+        assertFalse(bad.exists())
+        j.cancel(); s.shutdown()
     }
 }

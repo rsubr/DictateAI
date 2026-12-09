@@ -1,5 +1,7 @@
 package com.voiceclean.app.models
 
+import com.voiceclean.app.stt.SttBackend
+
 /** Parsed reference to a file on huggingface.co. */
 data class HfFileRef(val repo: String, val revision: String, val file: String) {
     val url get() = "https://huggingface.co/$repo/resolve/$revision/$file"
@@ -34,6 +36,21 @@ fun safeModelFileName(file: String, kind: ModelKind): String? {
     val base = file.substringAfterLast('/').replace(Regex("""[^\w.\-]"""), "_")
     val ext = if (kind == ModelKind.LLM) ".gguf" else ".bin"
     return base.takeIf { it.endsWith(ext, ignoreCase = true) && it.length > ext.length && !it.startsWith(".") }
+}
+
+/**
+ * Magic bytes of one downloaded file. LLM: GGUF. STT/Whisper: ggml "lmgg". STT/Parakeet (ONNX): `.onnx` files are
+ * protobuf (ModelProto starts with field 1 = tag 0x08), `.json` must start with `{`/`[`; other files (external data,
+ * text vocab) have no magic and are accepted (size + SHA256 from the catalog are the real check).
+ */
+fun magicMatches(kind: ModelKind, backend: SttBackend, fileName: String, head: ByteArray): Boolean {
+    if (kind == ModelKind.LLM || backend == SttBackend.WHISPER) return magicMatches(kind, head)
+    val n = fileName.lowercase()
+    return when {
+        n.endsWith(".onnx") -> head.isNotEmpty() && head[0] == 0x08.toByte()
+        n.endsWith(".json") -> head.firstOrNull { !it.toInt().toChar().isWhitespace() }?.toInt()?.toChar() in setOf('{', '[')
+        else -> true
+    }
 }
 
 /** Magic bytes: GGUF for LLMs; whisper.cpp ggml "lmgg" for STT. */
