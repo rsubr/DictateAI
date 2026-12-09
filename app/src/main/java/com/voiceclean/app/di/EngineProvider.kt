@@ -9,6 +9,7 @@ import com.voiceclean.app.llm.LlmConfig
 import com.voiceclean.app.llm.LlmEngine
 import com.voiceclean.app.models.ModelRepository
 import com.voiceclean.app.stt.FallbackSttEngine
+import com.voiceclean.app.stt.SttBackend
 import com.voiceclean.app.stt.SttEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -171,8 +172,9 @@ class RealEngineProvider(
     override suspend fun ensureSttLoaded() {
         idleJob?.cancel()
         loadMutex.withLock {
-            val path = models.activeSttPath().first()
-            if (path == null) {
+            val model = models.activeSttModel().first()
+            val path = model?.path
+            if (model == null || path == null) {
                 _sttState.value = EngineState(EngineStatus.NotConfigured, "No speech model downloaded")
                 throw IllegalStateException("No speech model downloaded. Open the Models tab.")
             }
@@ -180,7 +182,9 @@ class RealEngineProvider(
             val threads = st.threads.coerceAtLeast(1)
             (stt as? FallbackSttEngine)?.threads = threads
             (stt as? FallbackSttEngine)?.flashMode = st.whisperFlashAttn
-            if (loadedStt == path && loadedSttFlash == st.whisperFlashAttn && isReal(stt)) return
+            // Flash attention only exists for Whisper; other backends must not reload because of it.
+            val flashKey = if (model.backend == SttBackend.WHISPER) st.whisperFlashAttn else ""
+            if (loadedStt == path && loadedSttFlash == flashKey && isReal(stt)) return
             if (loadedStt != null) unloadStt("flash-attention setting changed")
             if (lowRam && loadedLlm != null) unloadLlm("low RAM: making room for speech model")
             val name = File(path).name
@@ -188,7 +192,7 @@ class RealEngineProvider(
             DebugLog.i("Engines", "loading speech model $name (threads=$threads)")
             val t0 = System.currentTimeMillis()
             try {
-                withContext(Dispatchers.IO) { stt.load(path) }
+                withContext(Dispatchers.IO) { stt.load(model) }
             } catch (e: CancellationException) {
                 _sttState.value = EngineState(EngineStatus.Idle, modelFile = name); throw e
             } catch (e: Throwable) {
@@ -197,7 +201,7 @@ class RealEngineProvider(
             if (!isReal(stt)) fail(_sttState, "speech", name, lastError(stt))
             (stt as? FallbackSttEngine)?.threads = threads
             loadedStt = path
-            loadedSttFlash = st.whisperFlashAttn
+            loadedSttFlash = flashKey
             val ms = System.currentTimeMillis() - t0
             _sttState.value = EngineState(EngineStatus.Ready, null, name, ms)
             DebugLog.i("Engines", "speech model ready in $ms ms")

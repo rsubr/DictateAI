@@ -4,11 +4,13 @@ import com.voiceclean.app.audio.SAMPLE_RATE
 import com.voiceclean.app.audio.Vad
 import com.voiceclean.app.audio.rms
 import com.voiceclean.app.diag.DebugLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,14 +57,14 @@ class StreamingTranscriber(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val log: (String) -> Unit = { m -> try { DebugLog.i("Stream", m) } catch (_: Throwable) {} },
-) {
+) : Transcriber {
     data class Config(
         val decodeIntervalSec: Float = 1.0f,
         val maxWindowSec: Float = 25f,
         val finalizeSilenceSec: Float = 0.8f,
         val autoStopSilenceSec: Float = 8f,
         val minSpeechSec: Float = 0.3f,
-        val prerollSec: Float = 0.5f,
+        val prerollSec: Float = 1.0f,
         val promptChars: Int = 224,
         /** Beam size of final decodes when decoding is fast enough (see [fastRtf]); otherwise greedy. */
         val finalBeam: Int = 3,
@@ -79,21 +81,23 @@ class StreamingTranscriber(
          * the reduced (fast) context.
          */
         val fastStop: Boolean = true,
-        val fastStopTailSec: Float = 1.0f,
+        val fastStopTailSec: Float = 0f,
+        /** After [stop] the audio flow may keep delivering (queued chunks, mic tail) for at most this long. */
+        val drainTimeoutSec: Float = 2f,
     )
 
     private val _transcript = MutableStateFlow(Transcript())
-    val transcript: StateFlow<Transcript> = _transcript.asStateFlow()
+    override val transcript: StateFlow<Transcript> = _transcript.asStateFlow()
     private val _level = MutableStateFlow(0f)
     /** Smoothed input level 0..1 for UI meters. */
-    val level: StateFlow<Float> = _level.asStateFlow()
+    override val level: StateFlow<Float> = _level.asStateFlow()
     private val _autoStopped = MutableStateFlow(false)
-    val autoStopped: StateFlow<Boolean> = _autoStopped.asStateFlow()
+    override val autoStopped: StateFlow<Boolean> = _autoStopped.asStateFlow()
     private val _error = MutableStateFlow<Throwable?>(null)
-    val error: StateFlow<Throwable?> = _error.asStateFlow()
+    override val error: StateFlow<Throwable?> = _error.asStateFlow()
     private val _modelLoading = MutableStateFlow(false)
     /** True while audio is being buffered because the speech model is not ready yet. */
-    val modelLoading: StateFlow<Boolean> = _modelLoading.asStateFlow()
+    override val modelLoading: StateFlow<Boolean> = _modelLoading.asStateFlow()
     /** Milliseconds from [start] to the first non-empty text, -1 until then. */
     @Volatile var timeToFirstTextMs: Long = -1; private set
     /** Current adaptive gap between partial decodes in audio seconds (for tests/diagnostics). */
@@ -101,7 +105,8 @@ class StreamingTranscriber(
 
     @Volatile private var partialRtf = -1f   // decode ms / audio ms of the latest partial decode
     @Volatile private var finalRtf = -1f     // ... of the latest final decode
-    @Volatile private var stopRequested = false
+    @Volatile private var stopRequested = false   // end of input requested by auto-stop
+    @Volatile private var stopSignal = CompletableDeferred<Unit>()   // completed by stop()
     private var session: Job? = null
     private var collectJob: Job? = null
     private var startedAtMs = 0L
@@ -149,7 +154,7 @@ class StreamingTranscriber(
      * Ends the current paragraph: finalizes the utterance in progress and puts a blank line after it. Takes effect on
      * the next audio chunk (~100 ms). Ignored while nothing has been dictated yet.
      */
-    fun insertBreak() { breakRequested = true }
+    override fun insertBreak() { breakRequested = true }
 
     private fun publish() {
         val t = synchronized(lock) { Transcript(committed, provisionalText()) }
@@ -161,9 +166,10 @@ class StreamingTranscriber(
     }
 
     /** Starts a session; returns immediately. [audio] is collected until it ends, [stop] is called or auto-stop fires. */
-    fun start(scope: CoroutineScope, audio: Flow<FloatArray>): Job {
+    override fun start(scope: CoroutineScope, audio: Flow<FloatArray>): Job {
         check(session?.isActive != true) { "already running" }
         stopRequested = false
+        stopSignal = CompletableDeferred()
         synchronized(lock) { provisional.clear(); committed = ""; breaks.clear() }
         breakRequested = false
         _transcript.value = Transcript()
@@ -177,10 +183,13 @@ class StreamingTranscriber(
         return j
     }
 
-    /** Stops capturing, flushes a final decode of the pending window and returns the full committed text. */
-    suspend fun stop(): String {
-        stopRequested = true
-        collectJob?.cancel()
+    /**
+     * Ends the session without dropping anything: audio already captured/queued is still consumed (the source is
+     * expected to complete soon, see AudioPump; hard limit [Config.drainTimeoutSec]), then the pending window gets a
+     * final decode. Returns the full committed text. Cancel the scope/session job for an explicit abort instead.
+     */
+    override suspend fun stop(): String {
+        stopSignal.complete(Unit)
         session?.join()
         return _transcript.value.full
     }
@@ -333,13 +342,19 @@ class StreamingTranscriber(
                 } catch (e: Throwable) { _error.value = e }
             }
             collectJob = collector
+            val watchdog = scope.launch {
+                stopSignal.await()
+                delay((config.drainTimeoutSec * 1000).toLong())
+                collector.cancel()
+            }
             collector.join()
-            // flush the pending window
+            watchdog.cancel()
+            // flush the pending window (VAD hangover counts as speech, so even a single short word reaches this)
             if (speechSamples >= minSpeechSamples && len > 0) {
                 val utt = currentUtt.get()
                 val shown = synchronized(lock) { provisional[utt] }
                 val tailSec = (speechSamples - speechAtLastDecode).toFloat() / SAMPLE_RATE
-                if (config.fastStop && !shown.isNullOrBlank() && tailSec <= config.fastStopTailSec) {
+                if (config.fastStop && !shown.isNullOrBlank() && pending.get() == 0 && tailSec <= config.fastStopTailSec) {
                     // the partial already covers (almost) everything: promote it, no re-decode
                     log("fast stop: reusing provisional text of utt#$utt (tail=${"%.2f".format(tailSec)}s)")
                     synchronized(lock) { provisional.remove(utt); commit(utt, shown.trim()) }

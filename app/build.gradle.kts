@@ -16,8 +16,8 @@ android {
         applicationId = "com.voiceclean.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -98,6 +98,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
+    // Plain CPU ONNX Runtime (Parakeet EOU STT, D43). NOT the -qnn variant: its qnn-runtime 2.42 would clash with the pinned 2.39.3.
+    implementation(libs.onnxruntime.android)
     implementation(libs.kotlinx.coroutines.android)
     // ExecuTorch LLM runtime with the Qualcomm QNN delegate (BSD) + Qualcomm QNN runtime libs (Qualcomm AI Hub Model License,
     // redistributable from Maven Central; see docs/QNN.md). Version override: -PqnnRuntimeVersion=2.37.0 to pin the version ExecuTorch was built with

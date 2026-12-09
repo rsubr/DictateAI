@@ -11,6 +11,8 @@ data class DecodeOpts(val partial: Boolean = false, val beam: Int = 0)
 
 interface SttEngine {
     suspend fun load(path: String)
+    /** Loads the selected model; engines that care about the backend/multi-file layout override this. */
+    suspend fun load(model: ActiveSttModel) = load(model.path)
     fun transcribe(pcm: FloatArray, prompt: String?): String
     fun transcribe(pcm: FloatArray, prompt: String?, opts: DecodeOpts): String = transcribe(pcm, prompt)
     /** Suspends until the model is loaded (loading it if necessary); throws if loading fails. Default: always ready. */

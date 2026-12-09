@@ -196,25 +196,31 @@ class FallbackSttEngine(private val primary: SttEngine, private val fallback: St
     val isReal: Boolean get() = usePrimary
     /** Set by the app: loads the active speech model (used by [awaitReady] so recording can start before the model is up). */
     @Volatile var ensureLoaded: (suspend () -> Unit)? = null
+    val routing: RoutingSttEngine? get() = primary as? RoutingSttEngine
+    /** The Whisper engine behind [primary] (directly or through a [RoutingSttEngine]), if any. */
+    val whisper: WhisperEngine? get() = (primary as? RoutingSttEngine)?.whisper as? WhisperEngine ?: primary as? WhisperEngine
     /** Thread count of the real engine (no-op for other primaries). */
     var threads: Int
-        get() = (primary as? WhisperEngine)?.threads ?: 0
-        set(v) { (primary as? WhisperEngine)?.threads = v }
+        get() = whisper?.threads ?: 0
+        set(v) { whisper?.threads = v }
     var flashMode: String
-        get() = (primary as? WhisperEngine)?.flashMode ?: FlashMode.AUTO
-        set(v) { (primary as? WhisperEngine)?.flashMode = v }
-    val whisper: WhisperEngine? get() = primary as? WhisperEngine
+        get() = whisper?.flashMode ?: FlashMode.AUTO
+        set(v) { whisper?.flashMode = v }
 
-    override suspend fun load(path: String) {
+    override suspend fun load(path: String) = load(ActiveSttModel("", SttBackend.WHISPER, path))
+
+    override suspend fun load(model: ActiveSttModel) {
         usePrimary = false
         try {
-            primary.load(path)
+            primary.load(model)
             usePrimary = true
             lastError = null
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             lastError = e
-            fallback.load(path)
+            // The fake engine only stands in for Whisper; never fake a streaming model.
+            if (model.backend != SttBackend.WHISPER) throw e
+            fallback.load(model.path)
         }
     }
 

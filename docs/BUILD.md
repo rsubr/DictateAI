@@ -38,3 +38,10 @@ Notes:
 - Always build with `flock /tmp/voiceclean-gradle.lock ./gradlew assembleDebug` when other agents are active. Cold native build ~2.5 min (7 CPU variants of ggml + llama + whisper); .cxx lives in `app/.cxx` (`rm -rf app/.cxx` to reclaim disk).
 - Third party pinned in `app/src/main/cpp/third_party` (llama.cpp b11899, whisper.cpp v1.9.6; vendored, pruned). To upgrade: replace dirs, re-delete whisper's `ggml/`, keep the `src/aneforge` file in the CMake.
 - Native libs in APK: libvoiceclean_jni, libllama, libggml, libggml-base, libggml-cpu-android_armv*.so, libc++_shared.
+
+## ONNX Runtime / Parakeet (2026-12-10)
+- Dependency `com.microsoft.onnxruntime:onnxruntime-android:1.32.0` (libs.versions.toml `onnxruntime`); first build needs network (not in the offline Gradle cache). Adds `libonnxruntime.so` + `libonnxruntime4j_jni.so` (arm64, ~36 MB) to the APK.
+- Verified here: `./gradlew testDebugUnitTest assembleDebug` (91 tests, 0 failures). No `adb`/emulator on this host, so no device smoke test.
+- Regenerate Parakeet test fixtures (needs onnxruntime/soundfile/numpy/jiwer venv and the model files + a 16 kHz wav): `python -I tools/parakeet_spike/gen_fixtures.py app/src/test/resources MODEL_DIR WAV`. Fixtures only change if the mel/decoding contract changes.
+- Sideload the model for a device test without the downloader: push the 4 files to `<externalFilesDir>/models/stt/parakeet_realtime_eou_120m/`.
+

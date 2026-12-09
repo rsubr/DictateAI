@@ -2,6 +2,8 @@ package com.voiceclean.app.models
 
 import android.content.Context
 import com.voiceclean.app.data.SettingsRepository
+import com.voiceclean.app.stt.ActiveSttModel
+import com.voiceclean.app.stt.SttBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,24 +63,36 @@ class ModelRepository(
                 val s = settings.settings.first()
                 val cur = if (m.kind == ModelKind.STT) s.activeSttModel else s.activeLlmModel
                 val curModel = find(cur)
-                if (curModel == null || !fileFor(curModel).exists()) select(m)
+                if (curModel == null || !isInstalled(curModel)) select(m)
             }
         }
     }
 
-    fun fileFor(m: CatalogModel) = File(File(rootDir, m.kind.dir), m.fileName)
+    /** Primary file of the model (the only one for single-file models: `models/<kind>/<file>`). */
+    fun fileFor(m: CatalogModel) = localFile(m, m.files.first())
+    /** Directory holding the model: `models/<kind>/<id>/` for multi-file models, `models/<kind>/` otherwise. */
+    fun dirFor(m: CatalogModel) = if (m.isMultiFile) File(File(rootDir, m.kind.dir), m.id) else File(rootDir, m.kind.dir)
+    fun localFile(m: CatalogModel, f: ModelFile) = File(dirFor(m), f.name)
+    fun isInstalled(m: CatalogModel) = m.files.all { localFile(m, it).isFile }
     fun find(id: String): CatalogModel? = ModelCatalog.byId(id) ?: customModels.value.firstOrNull { it.id == id }
-    fun specFor(m: CatalogModel) = DownloadSpec(m.id, m.url, fileFor(m), m.sizeBytes, m.sha256)
+    fun specsFor(m: CatalogModel): List<DownloadSpec> = m.files.map { f ->
+        DownloadSpec(
+            m.id, m.urlFor(f.name), localFile(m, f), f.sizeBytes, f.sha256,
+            headCheck = if (m.kind == ModelKind.STT && m.backend != SttBackend.WHISPER) { h -> magicMatches(m.kind, m.backend, f.name, h) } else null,
+        )
+    }
 
     val entries: Flow<List<ModelEntry>> = combine(
         customModels, downloads.states, settings.settings, diskTick,
     ) { custom, dl, s, _ ->
         (ModelCatalog.models + custom).map { m ->
-            val f = fileFor(m)
-            val installed = f.isFile
-            val partial = if (installed) 0L else downloads.partFile(f).takeIf { it.isFile }?.length() ?: 0L
+            val installed = isInstalled(m)
+            val partial = if (installed) 0L else m.files.sumOf { f ->
+                val lf = localFile(m, f)
+                if (lf.isFile) lf.length() else downloads.partFile(lf).takeIf { it.isFile }?.length() ?: 0L
+            }
             ModelEntry(
-                m, installed, if (installed) f.length() else 0L, partial, dl[m.id],
+                m, installed, if (installed) m.files.sumOf { localFile(m, it).length() } else 0L, partial, dl[m.id],
                 active = installed && (if (m.kind == ModelKind.STT) s.activeSttModel else s.activeLlmModel) == m.id,
             )
         }
@@ -92,8 +106,19 @@ class ModelRepository(
     val hfToken: Flow<String> get() = settings.hfToken
     suspend fun setHfToken(v: String) = settings.setHfToken(v)
 
-    /** Absolute path of the active whisper model file, or null. Emits on selection/download/delete changes. */
-    fun activeSttPath(): Flow<String?> = activePath(ModelKind.STT)
+    /** Absolute path of the active STT model (file for single-file models, directory for multi-file), or null. */
+    fun activeSttPath(): Flow<String?> = activeSttModel().map { it?.path }.distinctUntilChanged()
+
+    /** The active STT model with backend and all file paths; null if none selected, unavailable or incomplete. */
+    fun activeSttModel(): Flow<ActiveSttModel?> =
+        combine(settings.settings.map { it.activeSttModel }, customModels, diskTick) { id, _, _ ->
+            val m = find(id)?.takeIf { it.kind == ModelKind.STT && it.available && isInstalled(it) } ?: return@combine null
+            ActiveSttModel(
+                m.id, m.backend,
+                (if (m.isMultiFile) dirFor(m) else fileFor(m)).absolutePath,
+                m.files.associate { it.name to localFile(m, it).absolutePath },
+            )
+        }.distinctUntilChanged()
 
     /** Absolute path of the active GGUF LLM file, or null. */
     fun activeLlmPath(): Flow<String?> = activePath(ModelKind.LLM)
@@ -107,17 +132,17 @@ class ModelRepository(
         if (m.kind == ModelKind.STT) settings.setActiveSttModel(m.id) else settings.setActiveLlmModel(m.id)
     }
 
-    fun download(m: CatalogModel) = downloads.start(specFor(m))
-    fun pause(m: CatalogModel) = downloads.pause(specFor(m))
-    fun cancel(m: CatalogModel) { downloads.cancel(specFor(m)); diskTick.value++ }
+    fun download(m: CatalogModel) { if (m.available) downloads.startGroup(m.id, specsFor(m)) }
+    fun pause(m: CatalogModel) = downloads.pause(m.id)
+    fun cancel(m: CatalogModel) { downloads.cancel(m.id, m.files.map { localFile(m, it) }); diskTick.value++ }
     fun dismissError(m: CatalogModel) = downloads.clearFailed(m.id)
 
     /** Deletes the model file (and any .part). Clears the active selection if it pointed here. */
     suspend fun delete(m: CatalogModel) {
         withContext(Dispatchers.IO) {
-            downloads.cancel(specFor(m))
-            fileFor(m).delete()
-            downloads.partFile(fileFor(m)).delete()
+            downloads.cancel(m.id, m.files.map { localFile(m, it) })
+            m.files.forEach { f -> localFile(m, f).delete(); downloads.partFile(localFile(m, f)).delete() }
+            if (m.isMultiFile) dirFor(m).delete() // only succeeds when empty
         }
         val s = settings.settings.first()
         if (m.kind == ModelKind.STT && s.activeSttModel == m.id) settings.setActiveSttModel("")

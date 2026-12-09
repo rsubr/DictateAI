@@ -70,7 +70,7 @@ private fun RecommendedSpeechModels(container: AppContainer) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(e.model.displayName + if (i == 0) "  (best for this phone)" else "", style = MaterialTheme.typography.titleSmall)
-                    Text("${e.model.sizeBytes / 1_000_000} MB - ${e.model.description}", style = MaterialTheme.typography.bodySmall)
+                    Text("${e.model.totalBytes / 1_000_000} MB - ${e.model.description}", style = MaterialTheme.typography.bodySmall)
                 }
                 when {
                     e.active -> Text("In use")
@@ -108,10 +108,14 @@ private fun DiagnosticsSection(container: AppContainer) {
     }
     val flash = container.settingsRepository.settings.collectAsStateWithLifecycle(Settings()).value.whisperFlashAttn
     val scope = rememberCoroutineScope()
-    Text("Whisper flash attention (applies at next speech-model load)", style = MaterialTheme.typography.bodySmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("auto", "on", "off").forEach { m ->
-            FilterChip(flash == m, { scope.launch { container.settingsRepository.setWhisperFlashAttn(m) } }, { Text(m) })
+    // Whisper-only tunable: hidden when the active speech model uses another backend.
+    val sttBackend = container.modelRepository.activeSttModel().collectAsStateWithLifecycle(null).value?.backend
+    if (sttBackend == null || sttBackend == com.voiceclean.app.stt.SttBackend.WHISPER) {
+        Text("Whisper flash attention (applies at next speech-model load)", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("auto", "on", "off").forEach { m ->
+                FilterChip(flash == m, { scope.launch { container.settingsRepository.setWhisperFlashAttn(m) } }, { Text(m) })
+            }
         }
     }
     Text("Self-test decodes a 5 s speech-like signal twice (partial) plus once (final), benchmarks flash attention on/off, generates a short reply with the LLM, and reports timings.",

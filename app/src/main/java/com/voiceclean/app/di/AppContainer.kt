@@ -22,10 +22,23 @@ class AppContainer(context: Context) {
     val httpClient by lazy { OkHttpClient() }
     // Engines: real native engine wrapped so we fall back to the fake until a model has loaded OK.
     // Callers must `load(path, ...)` the active model; load failures leave the fake in place (check lastError).
+    // Backend is chosen per model (catalog `backend`): Whisper = batch engine, Parakeet = native streaming engine (ONNX Runtime).
     val sttEngine: SttEngine by lazy {
-        com.voiceclean.app.stt.FallbackSttEngine(com.voiceclean.app.stt.WhisperEngine(appContext), FakeSttEngine()).also {
+        com.voiceclean.app.stt.FallbackSttEngine(
+            com.voiceclean.app.stt.RoutingSttEngine(com.voiceclean.app.stt.WhisperEngine(appContext), com.voiceclean.app.stt.ParakeetEngine()),
+            FakeSttEngine(),
+        ).also {
             it.ensureLoaded = { engineProvider.ensureSttLoaded() }
         }
+    }
+    private val routingStt get() = (sttEngine as? com.voiceclean.app.stt.FallbackSttEngine)?.routing
+
+    /** Creates the transcriber matching the loaded speech model's backend (call after `ensureSttLoaded`). */
+    fun createTranscriber(): com.voiceclean.app.stt.Transcriber = when (val b = routingStt?.activeBackend ?: com.voiceclean.app.stt.SttBackend.WHISPER) {
+        com.voiceclean.app.stt.SttBackend.WHISPER ->
+            com.voiceclean.app.stt.StreamingTranscriber(sttEngine, com.voiceclean.app.audio.EnergyVad())
+        com.voiceclean.app.stt.SttBackend.PARAKEET_ONNX ->
+            com.voiceclean.app.stt.NativeStreamingTranscriber(checkNotNull(routingStt) { "no routing STT engine" }.parakeet, com.voiceclean.app.audio.EnergyVad())
     }
     /** Backend is chosen per model file: `.pte` -> ExecuTorch-QNN, GGUF -> llama.cpp. */
     val llmEngine: LlmEngine by lazy {
