@@ -1,4 +1,4 @@
-# BUILD (verified 2026-10-26)
+# BUILD (verified 2026-12-10)
 
 ## Environment
 ```
@@ -8,10 +8,10 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # any JDK 17 (system /usr/
 `local.properties` (gitignored) contains `sdk.dir=/home/agent/android-sdk`; recreate if missing.
 
 ## Versions
-- Gradle 8.10.2 (wrapper), AGP 8.7.3, Kotlin 2.0.21 (compose compiler plugin), KSP 2.0.21-1.0.28
-- compileSdk/targetSdk 35, minSdk 31, abi arm64-v8a only
+- Gradle 9.9.3 (wrapper), AGP 9.5.3 (built-in Kotlin; no kotlin-android plugin), Kotlin 2.5.0 (compose compiler plugin), KSP 2.3.15
+- compileSdk 36, targetSdk 35, minSdk 31, abi arm64-v8a only
 - NDK 27.2.12479018 (r27c), CMake 3.22.1, build-tools 35.0.0
-- Compose BOM 2024.12.01, Room 2.6.1, DataStore 1.1.1, Navigation 2.8.5, OkHttp 4.12.0, coroutines 1.9.0
+- Compose BOM 2026.03.01, Room 2.8.5, DataStore 1.3.0, Navigation 2.8.5, OkHttp 5.3.2, coroutines 1.11.0
 - Versions are in `gradle/libs.versions.toml`.
 
 ## SDK packages (already installed)
@@ -25,6 +25,7 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.2.12479018" "cmake;3.2
 cd /home/agent/tmp/zz-null
 ./gradlew assembleDebug        # ~2.5 min cold, includes native CMake build
 ```
+Unit tests (JVM): `./gradlew testDebugUnitTest` (report in `app/build/reports/tests/`). Wrap both with `flock /tmp/voiceclean-gradle.lock` when other agents are active.
 APK: `app/build/outputs/apk/debug/app-debug.apk` (~60MB, debug-signed with default debug keystore, installable via `adb install -r`).
 
 Notes:
