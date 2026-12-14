@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+### Changed
+- Voice keyboard: recording starts as soon as the keyboard appears, and **Back** finishes the dictation, inserts it and returns to the previous keyboard. Cancel discards. Nothing is ever sent.
+- Voice keyboard: a dictation interrupted by hiding the keyboard or changing field can be brought back with "Restore previous text".
+
 ## 0.5.0
 
 ### Added

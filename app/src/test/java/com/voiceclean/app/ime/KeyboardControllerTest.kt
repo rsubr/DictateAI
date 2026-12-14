@@ -13,6 +13,7 @@ import com.voiceclean.app.llm.CleanupService
 import com.voiceclean.app.llm.FakeLlmEngine
 import com.voiceclean.app.stt.Transcriber
 import com.voiceclean.app.stt.Transcript
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -22,7 +23,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -32,9 +33,10 @@ import org.junit.Test
 
 class KeyboardControllerTest {
     private class Mic : AudioSource {
+        var starts = 0
         var stops = 0
         private val stopped = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-        override fun chunks(): Flow<FloatArray> = flow { emit(FloatArray(1600)); stopped.receive() }
+        override fun chunks(): Flow<FloatArray> = flow { starts++; emit(FloatArray(1600)); stopped.receive() }
         override fun stopCapture() { stops++; stopped.trySend(Unit) }
     }
 
@@ -63,79 +65,228 @@ class KeyboardControllerTest {
         override suspend fun clear() = rows.clear()
     }
 
-    private class Engines(var sessions: Int = 0, val failLoad: Boolean = false) : EngineProvider by NoopEngineProvider {
-        override suspend fun ensureSttLoaded() { if (failLoad) throw IllegalStateException("boom") }
+    private class Engines(var sessions: Int = 0, val failLoad: Boolean = false, val load: CompletableDeferred<Unit>? = null) :
+        EngineProvider by NoopEngineProvider {
+        override suspend fun ensureSttLoaded() { load?.await(); if (failLoad) throw IllegalStateException("boom") }
         override fun beginSession() { sessions++ }
         override fun endSession() { sessions-- }
         override fun releaseLlmWhenIdle() {}
     }
 
-    private val mic = Mic()
+    private val mics = mutableListOf<Mic>()
+    private val starts get() = mics.sumOf { it.starts }
+    private val stops get() = mics.sumOf { it.stops }
     private val dao = Dao()
+    private val hold = DictationHold()
     private var permission = true
+    private var now = 100_000L
+
+    private class Field : KeyboardController.Host {
+        val committed = mutableListOf<String>()
+        var switches = 0
+        var accepts = true
+        override fun commit(text: String): Boolean = accepts.also { if (it) committed += text }
+        override fun switchAway() { switches++ }
+    }
+
+    private val host = Field()
 
     private fun TestScope.controller(engines: Engines = Engines(), result: String = "hello world", auto: Boolean = false) =
         KeyboardController(
-            engines, { Scribe(result) }, mic,
+            engines, { Scribe(result) }, { Mic().also { mics += it } },
             CleanupService(engine = { FakeLlmEngine() }, modelName = { "fake" }),
-            HistoryRepository(dao), { auto }, { permission }, backgroundScope, SessionArbiter(),
+            HistoryRepository(dao), { auto }, { permission }, backgroundScope, host, hold, SessionArbiter(), { now },
         ).also { runCurrent() }
 
-    @Test fun recordReviewInsert() = runTest {
-        val engines = Engines()
-        val c = controller(engines)
-        c.mic(); runCurrent()
+    private fun KeyboardController.open(field: String = "a", password: Boolean = false, private: Boolean = false, orientation: Int = 1) {
+        onInput(field, password, private, newEditor = true)
+        onShown(orientation)
+    }
+
+    private fun TestScope.settle() { advanceTimeBy(10_000); runCurrent() } // advanceUntilIdle skips background delays
+
+    @Test fun showingTheKeyboardStartsRecordingOnce() = runTest {
+        val c = controller()
+        c.open(); runCurrent()
+        c.onInput("a", password = false, private = false, newEditor = false); c.onShown(1); runCurrent()
         assertEquals(Phase.Recording, c.state.value.phase)
         assertEquals("hel", c.state.value.text)
-        assertNull(c.textToInsert())
-        c.mic(); advanceUntilIdle(); runCurrent()
-        assertEquals(Phase.Review, c.state.value.phase)
-        assertEquals("hello world", c.textToInsert())
-        assertEquals("hello world", dao.rows.values.single().rawText)
-        assertEquals(0, engines.sessions)
-        c.onInserted(true)
-        assertEquals(Phase.Idle, c.state.value.phase)
+        assertEquals(1, starts)
+        assertEquals(0, stops)
     }
 
-    @Test fun passwordFieldNeverRecords() = runTest {
-        val c = controller()
-        c.onField(password = true, private = false)
-        c.mic(); runCurrent()
-        assertEquals(Phase.Idle, c.state.value.phase)
-        assertEquals(0, mic.stops)
-    }
-
-    @Test fun movingToPasswordFieldAbortsRecording() = runTest {
+    @Test fun backWhileRecordingInsertsOnceAndSwitches() = runTest {
         val engines = Engines()
         val c = controller(engines)
-        c.mic(); runCurrent()
-        c.onField(password = true, private = false); advanceUntilIdle(); runCurrent()
+        c.open(); runCurrent()
+        c.back(); c.back()
+        assertTrue(c.state.value.inserting)
+        assertEquals(Phase.Finishing, c.state.value.phase)
+        c.back(); settle()
+        assertEquals(listOf("hello world"), host.committed)
+        assertEquals(1, host.switches)
+        assertEquals("hello world", dao.rows.values.single().rawText)
+        assertEquals(0, engines.sessions)
+        assertNull(hold.held)
+    }
+
+    @Test fun backBeforeTheModelLoadedKeepsTheAudio() = runTest {
+        val load = CompletableDeferred<Unit>()
+        val c = controller(Engines(load = load))
+        c.open(); runCurrent()
+        assertEquals(1, starts) // captured while loading
+        assertTrue(c.state.value.loadingModel)
+        c.back(); runCurrent()
+        assertTrue(host.committed.isEmpty())
+        load.complete(Unit); settle()
+        assertEquals(listOf("hello world"), host.committed)
+    }
+
+    @Test fun backAfterStopInsertsTheReviewedText() = runTest {
+        val c = controller()
+        c.open(); runCurrent(); c.mic(); settle()
+        assertEquals(Phase.Review, c.state.value.phase)
+        c.back()
+        assertEquals(listOf("hello world"), host.committed)
+        assertEquals(1, host.switches)
+    }
+
+    @Test fun insertThenBackDoesNotInsertTwice() = runTest {
+        val c = controller()
+        c.open(); runCurrent(); c.mic(); settle()
+        c.insert(); c.back()
+        assertEquals(listOf("hello world"), host.committed)
+        assertEquals(1, host.switches)
+    }
+
+    @Test fun backWithAutoCleanupInsertsTheCleanedText() = runTest {
+        val c = controller(auto = true)
+        c.open(); runCurrent(); c.back(); settle()
+        assertEquals(1, host.committed.size)
+        assertEquals(dao.rows.values.single().cleanedText, host.committed.single())
+        assertEquals(1, host.switches)
+    }
+
+    @Test fun backWithNoSpeechJustSwitches() = runTest {
+        val c = controller(result = " ")
+        c.open(); runCurrent(); c.back(); settle()
+        assertTrue(host.committed.isEmpty())
+        assertEquals(1, host.switches)
+    }
+
+    @Test fun cancelThenBackInsertsNothing() = runTest {
+        val engines = Engines()
+        val c = controller(engines)
+        c.open(); runCurrent(); c.cancel(); c.back(); settle()
+        c.onShown(1); runCurrent()
+        assertEquals(Phase.Idle, c.state.value.phase)
+        assertTrue(host.committed.isEmpty())
+        assertEquals(1, host.switches)
+        assertEquals(0, engines.sessions)
+    }
+
+    @Test fun cancelWhileFinishingInsertsNothing() = runTest {
+        val c = controller()
+        c.open(); runCurrent(); c.back(); c.cancel(); settle()
+        assertTrue(host.committed.isEmpty())
+        assertEquals(0, host.switches)
+    }
+
+    @Test fun refusedCommitStaysAndKeepsTheText() = runTest {
+        host.accepts = false
+        val c = controller()
+        c.open(); runCurrent(); c.back(); settle()
+        assertEquals(Phase.Review, c.state.value.phase)
+        assertEquals("hello world", c.state.value.text)
+        assertEquals(0, host.switches)
+    }
+
+    @Test fun fieldChangeNeverInsertsIntoTheNewFieldAndOffersTheText() = runTest {
+        val c = controller()
+        c.open("a"); runCurrent()
+        c.back(); now += 3_000
+        c.open("b"); settle()
+        assertTrue(host.committed.isEmpty())
+        assertEquals(0, host.switches)
+        assertEquals(Phase.Recording, c.state.value.phase)
+        assertEquals("hello world", c.state.value.previous)
+        assertEquals(2, starts)
+        c.restore(); c.back(); settle()
+        assertEquals(listOf("hello world hello world"), host.committed)
+    }
+
+    @Test fun hiddenTextIsOfferedByTheNextKeyboardInstance() = runTest {
+        val engines = Engines()
+        val first = controller(engines)
+        first.open(); runCurrent()
+        first.destroy(); settle()
+        assertEquals(1, stops)
+        assertEquals(0, engines.sessions)
+        val second = controller()
+        second.open(); runCurrent()
+        assertEquals(Phase.Recording, second.state.value.phase)
+        assertEquals("hello world", second.state.value.previous)
+        second.cancel(); second.back()
+        assertTrue(host.committed.isEmpty())
+    }
+
+    @Test fun rotationContinuesTheSameDictation() = runTest {
+        val c = controller()
+        c.open(orientation = 1); runCurrent()
+        now += 4_000
+        c.onHidden()
+        c.open(orientation = 2); runCurrent()
+        assertEquals(Phase.Recording, c.state.value.phase)
+        c.back(); settle()
+        assertEquals(listOf("hello world hello world"), host.committed)
+        assertEquals("hello world hello world", dao.rows.values.single().rawText)
+    }
+
+    @Test fun passwordFieldNeverRecordsAndBackSwitches() = runTest {
+        val c = controller()
+        c.open(password = true); c.mic(); runCurrent()
+        c.back()
+        assertEquals(Phase.Idle, c.state.value.phase)
+        assertEquals(0, starts)
+        assertEquals(1, host.switches)
+    }
+
+    @Test fun turningIntoAPasswordFieldStopsAndHidesTheText() = runTest {
+        val engines = Engines()
+        val c = controller(engines)
+        c.open(); runCurrent()
+        c.onInput("a", password = true, private = false, newEditor = false); settle()
         assertEquals(Phase.Idle, c.state.value.phase)
         assertEquals("", c.state.value.text)
+        assertNull(c.state.value.previous)
         assertEquals(0, engines.sessions)
-        assertTrue(dao.rows.isEmpty())
+        c.back()
+        assertTrue(host.committed.isEmpty())
     }
 
     @Test fun hidingStopsTheMicAndKeepsTheText() = runTest {
         val c = controller()
-        c.mic(); runCurrent()
-        c.onHidden(); advanceUntilIdle(); runCurrent()
-        assertEquals(1, mic.stops)
-        assertEquals(Phase.Review, c.state.value.phase)
+        c.open(); runCurrent()
+        c.onHidden(); settle()
+        assertEquals(1, stops)
+        assertEquals("hello world", hold.held?.text)
+        assertTrue(host.committed.isEmpty())
     }
 
     @Test fun missingPermissionAsksForTheApp() = runTest {
         permission = false
         val c = controller()
-        c.mic()
+        c.open()
         assertTrue(c.state.value.needsMic)
         assertEquals(Phase.Idle, c.state.value.phase)
+        c.back()
+        assertEquals(1, host.switches)
     }
 
     @Test fun loadFailureEndsTheSession() = runTest {
         val engines = Engines(failLoad = true)
         val c = controller(engines)
-        c.mic(); advanceUntilIdle(); runCurrent()
+        c.open(); settle()
         assertEquals(Phase.Idle, c.state.value.phase)
         assertEquals("boom", c.state.value.message)
         assertEquals(0, engines.sessions)
@@ -143,35 +294,27 @@ class KeyboardControllerTest {
 
     @Test fun privateFieldIsNotSavedToHistory() = runTest {
         val c = controller()
-        c.onField(password = false, private = true)
-        c.mic(); runCurrent(); c.mic(); advanceUntilIdle(); runCurrent()
+        c.open(private = true); runCurrent(); c.mic(); settle()
         assertEquals(Phase.Review, c.state.value.phase)
         assertTrue(dao.rows.isEmpty())
     }
 
     @Test fun silenceReturnsToIdle() = runTest {
         val c = controller(result = " ")
-        c.mic(); runCurrent(); c.mic(); advanceUntilIdle(); runCurrent()
+        c.open(); runCurrent(); c.mic(); settle()
         assertEquals(Phase.Idle, c.state.value.phase)
         assertEquals("No speech detected.", c.state.value.message)
     }
 
-    @Test fun cancelDiscards() = runTest {
-        val engines = Engines()
-        val c = controller(engines)
-        c.mic(); runCurrent(); c.cancel(); advanceUntilIdle(); runCurrent()
-        assertEquals(Phase.Idle, c.state.value.phase)
-        assertEquals(0, engines.sessions)
-    }
-
     @Test fun cleanCanBeRevertedToTheDictatedWords() = runTest {
         val c = controller()
-        c.mic(); runCurrent(); c.mic(); advanceUntilIdle(); runCurrent()
+        c.open(); runCurrent(); c.mic(); settle()
         c.clean()
         assertEquals("hello world", c.state.value.original)
-        c.revert(); advanceUntilIdle(); runCurrent()
+        c.revert(); settle()
         assertEquals(Phase.Review, c.state.value.phase)
-        assertEquals("hello world", c.textToInsert())
         assertNull(c.state.value.original)
+        c.back()
+        assertEquals(listOf("hello world"), host.committed)
     }
 }

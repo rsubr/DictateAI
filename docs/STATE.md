@@ -210,3 +210,9 @@ Implemented end to end per docs/research/parakeet-contract.md; JVM tests (91) + 
 - [ ] Device test (docs/KEYBOARD_TEST.md). NOT verified on a device: keyboard UI, mic capture from the IME, insertion, switching, Play Protect accepting the APK, Home dictation after the refactor (HomeViewModel still has no unit tests).
 - Known issues: review text is read-only (edit after inserting); keyboard panel strings are English literals.
 - Next steps: user installs the v0.5.0 APK from the GitHub release and runs docs/KEYBOARD_TEST.md.
+
+## Session 2026-12-14: one-tap voice keyboard (branch feature/keyboard-one-tap)
+- [x] Auto-record on show, Back = finish + insert + previous keyboard, restore of uninserted text (D53, D54; CHANGELOG "Unreleased"). `KeyboardControllerTest` rewritten; testDebugUnitTest, assembleDebug, lintDebug green.
+- Known issues: NOT verified on device (switchToPreviousInputMethod, commit-then-switch ordering, field-change/rotation callback order, finishing after the IME service is destroyed). The 8 s silence auto-stop still applies. Held text is in memory only (private fields are lost if the process dies).
+- Next steps: release as v0.5.1 (user request), then phone test of that APK per docs/KEYBOARD_TEST.md.
+

@@ -39,12 +39,14 @@ class VoiceImeService : InputMethodService() {
         controller = KeyboardController(
             engines = container.engineProvider,
             createTranscriber = container::createTranscriber,
-            audioSource = audio,
+            audioSource = { audio.also { audio = AudioRecorder(applicationContext) } },
             cleanup = CleanupService(engine = { container.llmEngine }, modelName = { container.engineProvider.llmModelName() }),
             history = container.historyRepository,
             autoCleanup = { container.settingsRepository.settings.first().autoCleanup },
             hasMicPermission = { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
-            scope = scope,
+            scope = container.keyboardScope, // a hidden take must finish even if the service is destroyed
+            host = host,
+            hold = container.dictationHold,
             arbiter = container.sessionArbiter,
         )
         scope.launch { controller.state.collect { panel?.render(it) } }
@@ -61,18 +63,24 @@ class VoiceImeService : InputMethodService() {
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        field(info)
+        input(info, restarting)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        field(info)
+        input(info, restarting = true) // a new editor was already reported by onStartInput
         container.engineProvider.warmUpStt()
-        scope.launch(Dispatchers.IO) { runCatching { audio.prepare() } }
+        controller.onShown(resources.configuration.orientation)
+        val next = audio
+        scope.launch(Dispatchers.IO) { runCatching { next.prepare() } }
     }
 
-    private fun field(info: EditorInfo?) =
-        controller.onField(EditorRules.isPassword(info?.inputType ?: 0), EditorRules.isPrivate(info?.imeOptions ?: 0))
+    private fun input(info: EditorInfo?, restarting: Boolean) = controller.onInput(
+        field = "${info?.packageName}/${info?.fieldId}/${info?.inputType}",
+        password = EditorRules.isPassword(info?.inputType ?: 0),
+        private = EditorRules.isPrivate(info?.imeOptions ?: 0),
+        newEditor = !restarting,
+    )
 
     override fun onFinishInputView(finishingInput: Boolean) {
         controller.onHidden()
@@ -85,11 +93,22 @@ class VoiceImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
-        controller.cancel()
+        controller.destroy()
         scope.cancel()
         audio.release()
         panel = null
         super.onDestroy()
+    }
+
+    private val host = object : KeyboardController.Host {
+        override fun commit(text: String): Boolean {
+            val ic = currentInputConnection ?: return false
+            return ic.commitText(EditorRules.commitString(ic.getTextBeforeCursor(1, 0), ic.getTextAfterCursor(1, 0), text), 1)
+        }
+
+        override fun switchAway() {
+            if (!switchToPreviousInputMethod()) actions.pickKeyboard()
+        }
     }
 
     private val actions = object : KeyboardPanel.Actions {
@@ -98,13 +117,8 @@ class VoiceImeService : InputMethodService() {
         override fun revert() = controller.revert()
         override fun cancel() = controller.cancel()
 
-        override fun insert() {
-            val text = controller.textToInsert() ?: return
-            val ic = currentInputConnection
-            val ok = ic != null &&
-                ic.commitText(EditorRules.commitString(ic.getTextBeforeCursor(1, 0), ic.getTextAfterCursor(1, 0), text), 1)
-            controller.onInserted(ok)
-        }
+        override fun insert() = controller.insert()
+        override fun restore() = controller.restore()
 
         override fun copy() {
             val text = controller.state.value.text
@@ -118,9 +132,7 @@ class VoiceImeService : InputMethodService() {
         /** A literal line break, not the Enter key: apps that send on Enter do not send. */
         override fun newline() { currentInputConnection?.commitText("\n", 1) }
 
-        override fun previousKeyboard() {
-            if (!switchToPreviousInputMethod()) pickKeyboard()
-        }
+        override fun back() = controller.back()
 
         override fun pickKeyboard() = getSystemService(InputMethodManager::class.java).showInputMethodPicker()
 
