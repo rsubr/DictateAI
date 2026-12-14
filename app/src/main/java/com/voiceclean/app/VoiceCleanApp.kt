@@ -14,4 +14,9 @@ class VoiceCleanApp : Application() {
         // load the speech model (+ warm-up decode) early so the first dictation is not cold; never loads the LLM
         container.engineProvider.warmUpStt()
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) container.engineProvider.releaseLlmNow()
+    }
 }

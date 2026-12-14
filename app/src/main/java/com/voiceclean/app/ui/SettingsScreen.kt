@@ -25,6 +25,7 @@ fun SettingsScreen(container: AppContainer) {
     val s by repo.settings.collectAsStateWithLifecycle(Settings())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        KeyboardSetupSection()
         val ctx = androidx.compose.ui.platform.LocalContext.current
         val qnnReason = remember { com.voiceclean.app.llm.ExecuTorchQnnEngine.availability(ctx) }
         Text("Language-model backend: chosen by model type (GGUF -> llama.cpp, .pte -> ExecuTorch-QNN).", style = MaterialTheme.typography.bodySmall)

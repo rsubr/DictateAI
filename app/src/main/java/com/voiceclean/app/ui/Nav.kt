@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -22,7 +23,7 @@ private enum class Dest(val route: String, val label: String, val icon: ImageVec
 }
 
 @Composable
-fun VoiceCleanNav(container: AppContainer) {
+fun VoiceCleanNav(container: AppContainer, tabRequest: kotlinx.coroutines.flow.MutableStateFlow<String?>) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
@@ -34,6 +35,7 @@ fun VoiceCleanNav(container: AppContainer) {
             restoreState = true
         }
     }
+    val tab by tabRequest.collectAsState()
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -60,5 +62,7 @@ fun VoiceCleanNav(container: AppContainer) {
             composable(Dest.Models.route) { ModelsScreen(container) }
             composable(Dest.Settings.route) { SettingsScreen(container) }
         }
+        // after the NavHost: the graph must exist before navigating
+        androidx.compose.runtime.LaunchedEffect(tab) { tab?.let { goTo(it); tabRequest.value = null } }
     }
 }

@@ -22,7 +22,7 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.2.12479018" "cmake;3.2
 
 ## Build
 ```
-cd /home/agent/tmp/zz-null
+cd /home/agent/projects/DictateAI
 ./gradlew assembleDebug        # ~2.5 min cold, includes native CMake build
 ```
 Unit tests (JVM): `./gradlew testDebugUnitTest` (report in `app/build/reports/tests/`). Wrap both with `flock /tmp/voiceclean-gradle.lock` when other agents are active.
@@ -45,6 +45,10 @@ Notes:
 - Regenerate Parakeet test fixtures (needs onnxruntime/soundfile/numpy/jiwer venv and the model files + a 16 kHz wav): `python -I tools/parakeet_spike/gen_fixtures.py app/src/test/resources MODEL_DIR WAV`. Fixtures only change if the mel/decoding contract changes.
 - Sideload the model for a device test without the downloader: push the 4 files to `<externalFilesDir>/models/stt/parakeet_realtime_eou_120m/`.
 
+
+## Release-signed APK for sideloading (no release)
+`./gradlew assembleRelease` signs with `keystore.properties`; output `app/build/outputs/apk/release/app-release.apk` installs over the published app (same key, versionCode not lower). Check: `$ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs` and `aapt2 dump badging`.
+The manifest must not gain an accessibility service, notification listener, SMS permission or SYSTEM_ALERT_WINDOW (D49): check with `aapt2 dump xmltree --file AndroidManifest.xml <apk>`.
 
 ## Releasing
 See `docs/RELEASE.md`; run `scripts/release.sh X.Y.Z [--dry-run]`.

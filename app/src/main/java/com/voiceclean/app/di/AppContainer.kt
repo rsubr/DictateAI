@@ -17,6 +17,8 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val db by lazy { Room.databaseBuilder(appContext, AppDatabase::class.java, "voiceclean.db").addMigrations(com.voiceclean.app.data.MIGRATION_1_2).build() }
 
+    /** One dictation at a time across the Home screen and the voice keyboard. */
+    val sessionArbiter = com.voiceclean.app.dictation.SessionArbiter()
     val historyRepository by lazy { HistoryRepository(db.transcriptionDao()) }
     val settingsRepository by lazy { SettingsRepository(appContext) }
     val httpClient by lazy { OkHttpClient() }
