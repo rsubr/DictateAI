@@ -29,7 +29,8 @@ class KeyboardPanel(context: Context, private val actions: Actions) {
         fun copy()
         fun backspace()
         fun newline()
-        fun previousKeyboard()
+        fun back()
+        fun restore()
         fun pickKeyboard()
         fun openApp()
     }
@@ -64,15 +65,17 @@ class KeyboardPanel(context: Context, private val actions: Actions) {
     private val cancel = button("Cancel") { actions.cancel() }
     private val mic = button("Speak") { actions.mic() }.apply { textSize = 18f; minHeight = dp(64) }
     private var showingCleaned = false
+    private val restore = button("Restore previous text") { actions.restore() }
+    private val back = button("⌨ Back", "Insert and return to the previous keyboard") { actions.back() }
 
     val root: View = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(6), dp(4), dp(6), dp(4))
-        val back = button("⌨ Back", "Back to previous keyboard") { actions.previousKeyboard() }
         val pick = button("Keyboards", "Choose keyboard") { actions.pickKeyboard() }
         addView(row(back to 0f, status to 1f, pick to 0f))
         addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
         addView(open)
+        addView(restore)
         addView(review)
         addView(row(cancel to 1f, mic to 2f, repeating(button("⌫", "Backspace") { actions.backspace() }) to 0.7f,
             button("⏎", "New line") { actions.newline() } to 0.7f))
@@ -103,12 +106,13 @@ class KeyboardPanel(context: Context, private val actions: Actions) {
     fun render(s: PanelState) {
         status.text = when {
             s.password -> "Voice typing is off in password fields."
+            s.inserting -> if (s.phase == Phase.Cleaning) "Cleaning, then inserting..." else "Transcribing, then inserting..."
             s.message != null -> s.message
             s.phase == Phase.Recording && s.loadingModel -> "Loading model (you can talk already)..."
             s.phase == Phase.Recording -> "Listening " + "●".repeat(1 + (s.level * 4).toInt().coerceIn(0, 4))
             s.phase == Phase.Finishing -> "Transcribing..."
             s.phase == Phase.Cleaning -> s.engineMsg ?: "Cleaning..."
-            s.phase == Phase.Review -> "Review, then Insert"
+            s.phase == Phase.Review -> "Back inserts and returns"
             !s.sttAvailable -> "No speech model downloaded."
             else -> s.engineMsg ?: "DictateAI voice keyboard"
         }
@@ -129,6 +133,9 @@ class KeyboardPanel(context: Context, private val actions: Actions) {
         copy.isEnabled = s.phase == Phase.Review
         again.isEnabled = s.phase == Phase.Review && !s.password
         open.visibility = if (s.needsMic || !s.sttAvailable) View.VISIBLE else View.GONE
+        back.isEnabled = !s.inserting
+        restore.visibility = if (s.previous != null && (s.phase == Phase.Idle || s.phase == Phase.Recording ||
+                s.phase == Phase.Review)) View.VISIBLE else View.GONE
         cancel.isEnabled = s.phase != Phase.Idle
         mic.text = when (s.phase) { Phase.Recording -> "■ Stop"; Phase.Finishing -> "..."; else -> "🎙 Speak" }
         mic.isEnabled = !s.password && s.phase != Phase.Finishing

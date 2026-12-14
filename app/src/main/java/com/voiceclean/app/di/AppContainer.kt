@@ -19,6 +19,10 @@ class AppContainer(context: Context) {
 
     /** One dictation at a time across the Home screen and the voice keyboard. */
     val sessionArbiter = com.voiceclean.app.dictation.SessionArbiter()
+
+    /** Voice keyboard state that must survive its service (destroyed on every keyboard switch). */
+    val keyboardScope = kotlinx.coroutines.MainScope()
+    val dictationHold = com.voiceclean.app.ime.DictationHold()
     val historyRepository by lazy { HistoryRepository(db.transcriptionDao()) }
     val settingsRepository by lazy { SettingsRepository(appContext) }
     val httpClient by lazy { OkHttpClient() }
