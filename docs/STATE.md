@@ -1,6 +1,6 @@
 # STATE (update every session)
 
-**Last updated:** 2026-12-10 (release script + docs/RELEASE.md, D45)
+**Last updated:** 2026-12-14 (voice keyboard, D49-D52)
 
 ## Environment facts
 - Working dir: /home/agent/tmp/zz-null (project root = this dir; not a git repo yet)
@@ -202,3 +202,11 @@ Implemented end to end per docs/research/parakeet-contract.md; JVM tests (91) + 
 
 ## Session 2026-12-10: release automation (D45)
 - Added `scripts/release.sh` (dry-run tested, `bash -n` ok; shellcheck not installed; real run untested until next release) and `docs/RELEASE.md`; CLAUDE.md rule + BUILD.md pointer. No version bump.
+
+## Session 2026-12-14: voice keyboard replaces the floating widget (branch feature/voice-keyboard)
+- Play Protect blocked the accessibility-service spike APK on the user's phone; spike removed, IME built instead (D49-D52).
+- [x] `ime/` (service, panel, controller, editor rules), `dictation/DictationSession` (shared with Home), Settings > Voice keyboard card, LLM idle release.
+- [x] 110 JVM tests green, assembleRelease + lintDebug (0 errors). Released as 0.5.0 (code 6) through scripts/release.sh.
+- [ ] Device test (docs/KEYBOARD_TEST.md). NOT verified on a device: keyboard UI, mic capture from the IME, insertion, switching, Play Protect accepting the APK, Home dictation after the refactor (HomeViewModel still has no unit tests).
+- Known issues: review text is read-only (edit after inserting); keyboard panel strings are English literals.
+- Next steps: user installs the v0.5.0 APK from the GitHub release and runs docs/KEYBOARD_TEST.md.

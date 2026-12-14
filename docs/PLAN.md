@@ -46,5 +46,8 @@ System prompt per style; strict "output only the rewritten text, no commentary".
 - M6 Integration & release: end-to-end wiring, debug APK, install instructions, error report; lint/unit tests where cheap.
 - M7 (future) ExecuTorch-QNN backend, Adreno OpenCL/Hexagon for llama.cpp, benchmark screen.
 
+## Voice keyboard (D49)
+`ime/` + `dictation/DictationSession`: voice-only InputMethodService over the same engines, settings and history. Replaces the floating widget plan (docs/WIDGET_PLAN.md, shelved). Phone test: docs/KEYBOARD_TEST.md.
+
 ## Parallelization (sub-agents)
 Phase A (serial): M0+M1 (one agent). Phase B (parallel, disjoint dirs): Native(M2) | Models(M3) | Audio+UI pieces(M4/M5 UI). Phase C: integration (M6).

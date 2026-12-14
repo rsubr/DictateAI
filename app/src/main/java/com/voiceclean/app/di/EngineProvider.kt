@@ -60,6 +60,13 @@ interface EngineProvider {
     suspend fun reloadStt() { ensureSttLoaded() }
     /** Schedule releasing the speech model's memory if it is not used again for a while. */
     fun releaseSttWhenIdle() {}
+    /** A dictation is running: the speech model must not be released until [endSession]. */
+    fun beginSession() {}
+    fun endSession() { releaseSttWhenIdle() }
+    /** Schedule releasing the language model's memory (a few GB) if it is not used again soon. */
+    fun releaseLlmWhenIdle() {}
+    /** Release the language model now (system memory pressure); waits for a running rewrite. */
+    fun releaseLlmNow() {}
 }
 
 object NoopEngineProvider : EngineProvider {
@@ -90,6 +97,7 @@ class RealEngineProvider(
     private val llm: LlmEngine,
     private val scope: CoroutineScope,
     private val idleReleaseMs: Long = 5 * 60_000L,
+    private val llmIdleReleaseMs: Long = 2 * 60_000L,
 ) : EngineProvider {
 
     private val loadMutex = Mutex()
@@ -107,6 +115,8 @@ class RealEngineProvider(
     private var loadedLlm: LlmKey? = null
     @Volatile private var llmName: String = ""
     private var idleJob: Job? = null
+    private var llmIdleJob: Job? = null
+    private val sessions = java.util.concurrent.atomic.AtomicInteger()
 
     private val lowRam: Boolean = run {
         val mi = ActivityManager.MemoryInfo()
@@ -209,6 +219,7 @@ class RealEngineProvider(
     }
 
     override suspend fun ensureLlmLoaded() {
+        llmIdleJob?.cancel()
         loadMutex.withLock {
             val path = models.activeLlmPath().first()
             if (path == null) {
@@ -264,14 +275,37 @@ class RealEngineProvider(
         if (lowRam) return  // would evict the speech model that is about to be used
         scope.launch {
             if (!settings.settings.first().autoCleanup) return@launch
-            try { ensureLlmLoaded() } catch (e: CancellationException) { throw e } catch (_: Throwable) {} }
+            try { ensureLlmLoaded(); releaseLlmWhenIdle() } catch (e: CancellationException) { throw e } catch (_: Throwable) {}
+        }
     }
 
     override fun releaseSttWhenIdle() {
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(idleReleaseMs)
-            loadMutex.withLock { if (loadedStt != null) unloadStt("idle ${idleReleaseMs / 60_000} min") }
+            loadMutex.withLock { if (loadedStt != null && sessions.get() == 0) unloadStt("idle ${idleReleaseMs / 60_000} min") }
         }
+    }
+
+    override fun beginSession() {
+        sessions.incrementAndGet()
+        idleJob?.cancel()
+    }
+
+    override fun endSession() {
+        if (sessions.decrementAndGet() <= 0) releaseSttWhenIdle()
+    }
+
+    override fun releaseLlmWhenIdle() {
+        llmIdleJob?.cancel()
+        llmIdleJob = scope.launch {
+            delay(llmIdleReleaseMs)
+            loadMutex.withLock { if (loadedLlm != null) unloadLlm("idle ${llmIdleReleaseMs / 60_000} min") }
+        }
+    }
+
+    override fun releaseLlmNow() {
+        llmIdleJob?.cancel()
+        scope.launch { loadMutex.withLock { if (loadedLlm != null) unloadLlm("memory pressure") } }
     }
 }
