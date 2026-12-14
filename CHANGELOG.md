@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+- New voice keyboard (DictateAI Voice): dictate into any app, review the text, then insert. Enable it under Settings > Voice keyboard. **The voice keyboard has not yet been tested on a physical device.**
+
+### Changed
+- The cleanup language model is released from memory when idle.
+
 ## 0.4.1
 
 ### Fixed

@@ -1,6 +1,6 @@
 # STATE (update every session)
 
-**Last updated:** 2026-12-14 (voice keyboard, D49-D52)
+**Last updated:** 2026-12-14 (v0.5.0 release)
 
 ## Environment facts
 - Working dir: /home/agent/tmp/zz-null (project root = this dir; not a git repo yet)
